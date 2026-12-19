@@ -14,6 +14,8 @@ type Sample struct {
 	TtftMs       int64
 	HasTtft      bool
 	Success      bool
+	PromptTokens int64
+	CachedTokens int64
 	OutputTokens int64
 	GenerationMs int64
 }

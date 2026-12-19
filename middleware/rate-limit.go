@@ -196,11 +196,25 @@ func GlobalWebRateLimit(frontendFS static.ServeFileSystem) func(c *gin.Context) 
 	}
 }
 
+const liveMonitorRateLimitNum = 120
+const liveMonitorRateLimitDuration = 15
+
 func GlobalAPIRateLimit() func(c *gin.Context) {
-	if common.GlobalApiRateLimitEnable {
-		return rateLimitFactory(common.GlobalApiRateLimitNum, common.GlobalApiRateLimitDuration, "GA")
+	if !common.GlobalApiRateLimitEnable {
+		return defNext
 	}
-	return defNext
+	globalLimit := rateLimitFactory(common.GlobalApiRateLimitNum, common.GlobalApiRateLimitDuration, "GA")
+	// The dashboard live-monitoring endpoint is polled at 4 Hz for smooth
+	// curves; give it its own small allowance so it never drains (or trips)
+	// the global API budget used by the rest of the dashboard.
+	liveLimit := rateLimitFactory(liveMonitorRateLimitNum, liveMonitorRateLimitDuration, "LV")
+	return func(c *gin.Context) {
+		if c.Request.Method == http.MethodGet && c.Request.URL.Path == "/api/data/perf-metrics/live" {
+			liveLimit(c)
+			return
+		}
+		globalLimit(c)
+	}
 }
 
 func CriticalRateLimit() func(c *gin.Context) {

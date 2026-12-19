@@ -41,6 +41,7 @@ func RecordRelayResult(ctx context.Context, info *relaycommon.RelayInfo, apiErr 
 	}
 	outcome := ClassifyRelayOutcome(ctx, info, apiErr)
 	if outcome == OutcomeIgnored {
+		LiveRequestCancel(info)
 		return
 	}
 	now := time.Now()
@@ -57,16 +58,20 @@ func RecordRelayResult(ctx context.Context, info *relaycommon.RelayInfo, apiErr 
 	if generationMs <= 0 {
 		generationMs = latencyMs
 	}
-	Record(Sample{
+	sample := Sample{
 		Model:        info.OriginModelName,
 		Group:        info.UsingGroup,
 		LatencyMs:    latencyMs,
 		TtftMs:       ttftMs,
 		HasTtft:      hasTtft,
 		Success:      outcome == OutcomeSuccess,
+		PromptTokens: info.PerformancePromptTokens,
+		CachedTokens: info.PerformanceCachedTokens,
 		OutputTokens: info.PerformanceOutputTokens,
 		GenerationMs: generationMs,
-	})
+	}
+	LiveRequestFinish(info, sample, outcome == OutcomeSuccess)
+	Record(sample)
 }
 
 // RecordTaskResult samples one async task exactly once, at its terminal
