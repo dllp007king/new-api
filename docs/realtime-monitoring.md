@@ -8,9 +8,9 @@
 
 - **Live cards**: active requests/streams, live output speed, live preprocessing speed, average TTFT, cache hit rate, recent completed requests.
 - **Output chart**: total and per-model output tokens/s. Series points are spaced 250 ms; each point is a 1-second rolling aggregate. The page polls every 250 ms.
-- **Prefill chart**: independent preprocessing curve. Headline value is `(prompt_tokens − cached_tokens) ÷ TTFT` weighted inside a 30-second window with an 8-second half-life; the plotted curve is the decaying envelope (8 s half-life) of recent prefill bursts.
+- **Prefill chart**: independent preprocessing curve using the same 1-second rolling window (250 ms step, 480 points) as the output chart. Each completed prefill's uncached prompt tokens and TTFT are spread across the buckets its `[request start, first content token]` interval covered, so the curve shows the preprocessing plateau while output is idle and vice versa. The headline/card value is the unweighted token-weighted `(prompt_tokens − cached_tokens) ÷ TTFT` of prefill events completed in the last 60 s (the same recent fallback window as completed output; no exponential weighting).
 - **Model roster**: all models from `model.GetEnabledModels()` (not only models with current traffic). Each model gets a unique hue (5°–335° evenly spaced); curve visibility can be toggled per model and total, persisted in browser `localStorage` under `dashboard_realtime_series_toggles_v1`.
-- **Model table**: columns for live/ completed output and preprocessing speed, active streams, average TTFT, cache hit rate and output tokens in the last minute. Speed cells use `live tok/s (completed tok/s)`; empty values show `0` / `0ms` / `0.0%` instead of `—`.
+- **Model table**: columns for live/completed output speed, preprocessing speed, active streams, average TTFT, cache hit rate and output tokens in the last minute. Output cells use `live tok/s (completed tok/s)`; preprocessing cells show the unweighted 60 s recent rate directly; empty values show `0` / `0ms` / `0.0%` instead of `—`.
 
 ## Metric definitions
 
@@ -19,10 +19,9 @@
 | Live output speed | Sum of per-request output token rates for streams still generating; `0` when idle | instantaneous snapshot |
 | Completed output speed | Request-weighted `generated_tokens ÷ generation_time` of completed streams | last 60 s |
 | Output series point | Tokens generated in rolling bucket ÷ window | 1 s rolling, 250 ms step, 480 points (120 s history) |
-| Live preprocessing speed | Active request `prompt_tokens ÷ elapsed` before first token | instantaneous snapshot |
-| Completed preprocessing | `(prompt_tokens − cached_tokens) ÷ TTFT` | last 30 s, exponentially weighted, 8 s half-life |
-| Prefill series point | Decaying envelope of recent prefill burst speeds | 8 s half-life inside 30 s |
-| TTFT | Time from request start to first streamed token | last 30 s completed prefills |
+| Completed preprocessing | Unweighted token-weighted `(prompt_tokens − cached_tokens) ÷ TTFT` of finished prefills | last 60 s (same idle fallback as completed output) |
+| Prefill series point | `Σtokens ÷ Σttft` slices spread over each prefill's `[request start, first content token]` interval | 1 s rolling, 250 ms step, 480 points (same window as output) |
+| TTFT | Time from request start to the first content-bearing token (empty role-only / usage-only SSE frames are skipped) | last 60 s completed prefills |
 | Cache hit rate | `cached_tokens ÷ prompt_tokens` | last 30 s settled requests |
 
 Only streaming requests contribute to speed metrics; non-streaming requests still appear in settled/completed statistics where applicable. Buckets live in memory only (ring buffer): no new DB tables and no `logs` writes per chunk.

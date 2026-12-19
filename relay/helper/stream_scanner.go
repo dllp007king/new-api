@@ -352,7 +352,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 					info.SetFirstResponseTime()
 				}
 				info.ReceivedResponseCount++
-				perfmetrics.LiveStreamChunk(info)
+				perfmetrics.LiveStreamChunk(info, data)
 
 				select {
 				case dataChan <- data:

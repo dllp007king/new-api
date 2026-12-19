@@ -251,8 +251,8 @@ export function RealtimeMonitor() {
           label={t('Preprocessing speed')}
           value={formatSpeed(snapshot?.prefill_tps ?? 0)}
           unit='tok/s'
-          sub={t('Last {{window}}s weighted · {{tokens}} prompt tokens', {
-            window: snapshot?.prefill_window_seconds ?? 30,
+          sub={t('Last {{window}}s · {{tokens}} prompt tokens', {
+            window: snapshot?.output_recent_window_seconds ?? 60,
             tokens: formatTokens(snapshot?.prompt_tokens ?? 0),
           })}
           loading={query.isLoading}
@@ -299,7 +299,7 @@ export function RealtimeMonitor() {
             </IconBadge>
             <span className='text-xs font-semibold'>
               {t('Live output speed ({{window}}s rolling)', {
-                window: snapshot?.output_series_window_seconds ?? 2,
+                window: snapshot?.output_series_window_seconds ?? 1,
               })}
             </span>
           </div>
@@ -444,8 +444,8 @@ export function RealtimeMonitor() {
               <Cpu />
             </IconBadge>
             <span className='text-xs font-semibold'>
-              {t('Live preprocessing speed ({{window}}s rolling weighted)', {
-                window: snapshot?.prefill_window_seconds ?? 30,
+              {t('Live preprocessing speed ({{window}}s rolling)', {
+                window: snapshot?.prefill_window_seconds ?? 1,
               })}
             </span>
           </div>
@@ -550,11 +550,11 @@ export function RealtimeMonitor() {
         />
         <div className='text-muted-foreground border-t px-4 py-2 text-[11px] sm:px-5'>
           {t(
-            'Generation speed is the live sum of active stream rates; when idle it falls back to the request-weighted rate of streams completed in the last {{output_recent}} seconds. The output chart shows a {{output_series}}-second rolling aggregate (total plus per-model curves with switches). Preprocessing speed = (prompt tokens − cached tokens) ÷ TTFT over the last {{prefill_window}} seconds (TTFT includes upstream queueing and network). Cache hit rate = cached tokens ÷ prompt tokens settled in the last {{cache_window}} seconds. The model table output token count is the last 1 minute of streamed output. Only streaming requests are measured for speeds.',
+            'Generation speed is the live sum of active stream rates; when idle it falls back to the request-weighted rate of streams completed in the last {{output_recent}} seconds. The output chart shows a {{output_series}}-second rolling aggregate (total plus per-model curves with switches); the preprocessing chart uses the same {{prefill_window}}-second rolling window over the interval each prefill occupied (request start to first content token, skipping role-only and usage-only frames). Preprocessing speed = (prompt tokens − cached tokens) ÷ TTFT; cache hit rate = cached tokens ÷ prompt tokens settled in the last {{cache_window}} seconds. The model table output token count is the last 1 minute of streamed output. Only streaming requests are measured for speeds.',
             {
               output_recent: snapshot?.output_recent_window_seconds ?? 60,
-              output_series: snapshot?.output_series_window_seconds ?? 2,
-              prefill_window: snapshot?.prefill_window_seconds ?? 30,
+              output_series: snapshot?.output_series_window_seconds ?? 1,
+              prefill_window: snapshot?.prefill_window_seconds ?? 1,
               cache_window: snapshot?.cache_window_seconds ?? 30,
             }
           )}
@@ -572,7 +572,7 @@ export function RealtimeMonitor() {
           </a>
           <span aria-hidden>·</span>
           <a
-            href='https://github.com/dllp007king/new-api/tree/v1.0.0-rc.53-live.20261219'
+            href='https://github.com/dllp007king/new-api/tree/v1.0.0-rc.53-live.20261219-fix1'
             target='_blank'
             rel='noopener noreferrer'
             className='text-primary hover:underline'
@@ -637,9 +637,7 @@ function ModelLiveTable(props: {
   )
   const maxPrefill = Math.max(
     0,
-    ...props.models.map((m) =>
-      Math.max(m.live_prefill_tps, m.completed_prefill_tps)
-    )
+    ...props.models.map((m) => Math.max(m.prefill_tps, m.completed_prefill_tps))
   )
 
   if (props.loading && props.models.length === 0) {
@@ -734,10 +732,11 @@ function ModelLiveTable(props: {
                 </td>
                 <td className='px-3 py-2.5 text-right'>
                   <SpeedCell
-                    live={model.live_prefill_tps}
+                    live={model.prefill_tps}
                     completed={model.completed_prefill_tps}
                     max={maxPrefill}
                     barClassName='bg-chart-2/70'
+                    showSecondary={false}
                   />
                 </td>
                 <td className='px-3 py-2.5 text-right font-mono tabular-nums'>
@@ -783,6 +782,7 @@ function SpeedCell(props: {
   completed: number
   max: number
   barClassName: string
+  showSecondary?: boolean
 }) {
   const barValue = props.live > 0 ? props.live : props.completed
   return (
@@ -792,9 +792,11 @@ function SpeedCell(props: {
         <span className='text-muted-foreground ml-1 text-[10px] font-normal'>
           tok/s
         </span>
-        <span className='text-muted-foreground ml-1 text-[10px] font-normal'>
-          ({formatSpeed(props.completed)} tok/s)
-        </span>
+        {props.showSecondary !== false && (
+          <span className='text-muted-foreground ml-1 text-[10px] font-normal'>
+            ({formatSpeed(props.completed)} tok/s)
+          </span>
+        )}
       </div>
       <div className='bg-muted h-1 w-24 overflow-hidden rounded-full'>
         <div

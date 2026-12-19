@@ -4,8 +4,11 @@
 package perfmetrics
 
 import (
+	"bytes"
+	"encoding/json"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,33 +29,21 @@ const (
 	liveSeriesPoints  = liveSeriesSeconds * 1000 / liveSeriesStepMs
 
 	// LiveOutputSeriesWindowSeconds is the rolling window for each output
-	// curve point (separate from the exponentially weighted prefill window).
+	// curve point.
 	LiveOutputSeriesWindowSeconds = 1
 	// LiveOutputRecentWindowSeconds backs the idle fallback speed, completed
 	// counts and the 1-minute output token total.
 	LiveOutputRecentWindowSeconds = 60
-	// LivePrefillWindowSeconds is the independent truncation window for the
-	// exponentially weighted preprocessing speed and TTFT.
-	LivePrefillWindowSeconds = 30
-	// livePrefillHalfLifeMs controls how fast old prefill samples decay.
-	livePrefillHalfLifeMs = 8000
+	// LivePrefillWindowSeconds is the rolling window for preprocessing speed
+	// and TTFT; it is the same window as the output curve so the two curves
+	// can be compared directly (prefill high while output is idle, and vice
+	// versa).
+	LivePrefillWindowSeconds = LiveOutputSeriesWindowSeconds
 	// LiveCacheWindowSeconds is the window for the cache hit rate.
 	LiveCacheWindowSeconds = 30
 	// prefillWindowSlots is the number of 250ms buckets in the prefill window.
 	prefillWindowSlots = LivePrefillWindowSeconds * 1000 / liveBucketMs
 )
-
-// prefillWeights decays older prefill samples exponentially (half-life
-// livePrefillHalfLifeMs) inside the truncation window so the prefill curve
-// glides smoothly instead of stepping when samples enter or leave a flat window.
-var prefillWeights = func() [prefillWindowSlots]float64 {
-	var weights [prefillWindowSlots]float64
-	for i := 0; i < prefillWindowSlots; i++ {
-		ageMs := float64(i*liveBucketMs + liveBucketMs/2)
-		weights[i] = math.Exp2(-ageMs / float64(livePrefillHalfLifeMs))
-	}
-	return weights
-}()
 
 type LiveSeriesPoint struct {
 	Ts         int64   `json:"ts"` // unix milliseconds
@@ -106,17 +97,18 @@ type LiveSnapshot struct {
 }
 
 type liveBucket struct {
-	ts            int64
-	outTokens     int64
-	genTokens     int64
-	genMs         int64
-	prefillPrompt int64
-	prefillTtftMs int64
-	prefillCount  int64
-	cachePrompt   int64
-	cachedTokens  int64
-	completed     int64
-	failed        int64
+	ts               int64
+	outTokens        int64
+	genTokens        int64
+	genMs            int64
+	prefillPrompt    int64 // uncached prompt tokens, split over the prefill interval
+	prefillTtftMs    int64 // prefill interval milliseconds, split the same way
+	prefillCount     int64 // finished prefill events whose first token landed here
+	prefillEventTtft int64 // full TTFT of those events
+	cachePrompt      int64
+	cachedTokens     int64
+	completed        int64
+	failed           int64
 }
 
 type liveRing struct {
@@ -164,7 +156,6 @@ type liveRequest struct {
 	start        time.Time
 	promptTokens int64
 	firstTokenAt time.Time
-	prefillSlot  int64
 	chunks       int64
 }
 
@@ -207,17 +198,61 @@ func (s *liveState) recordOutputLocked(model string, slot int64, delta int64) {
 	apply(s.modelLocked(model, slot).ring.at(slot))
 }
 
-func (s *liveState) recordPrefillLocked(model string, slot int64, promptTokens int64, ttftMs int64) {
-	if promptTokens <= 0 || ttftMs <= 0 {
+// recordPrefillLocked records one finished prefill event over the interval
+// [startMs, endMs] (request start to first content token). The event's uncached
+// prompt tokens and its TTFT are split across the 250ms buckets the interval
+// covers, so a rolling window sees the preprocessing phase as the plateau it
+// actually occupied instead of a single spike at the first token. The windowed
+// ratio sum(prompt)/sum(ttft) stays equal to promptTokens ÷ TTFT in tok/s.
+func (s *liveState) recordPrefillLocked(model string, startMs int64, endMs int64, promptTokens int64, ttftMs int64) {
+	if promptTokens <= 0 || ttftMs <= 0 || endMs <= startMs {
 		return
 	}
-	apply := func(b *liveBucket) {
-		b.prefillPrompt += promptTokens
-		b.prefillTtftMs += ttftMs
-		b.prefillCount++
+	endSlot := slotOf(endMs)
+	startSlot := slotOf(startMs)
+	oldest := endSlot - int64(liveRingSlots-1)*liveBucketMs
+	if startSlot < oldest {
+		startSlot = oldest
 	}
-	apply(s.overall.at(slot))
-	apply(s.modelLocked(model, slot).ring.at(slot))
+	totalMs := endMs - startMs
+	// Tokens allocated to buckets before the retained window are dropped here
+	// (a prefill spanning more than the 120s ring; the rolling window could not
+	// show them anyway).
+	allocated := int64(0)
+	if startSlot > startMs {
+		allocated = promptTokens * (startSlot - startMs) / totalMs
+	}
+	m := s.modelLocked(model, endSlot)
+	for slot := startSlot; slot <= endSlot; slot += liveBucketMs {
+		lo, hi := slot, slot+liveBucketMs
+		if lo < startMs {
+			lo = startMs
+		}
+		if hi > endMs {
+			hi = endMs
+		}
+		overlap := hi - lo
+		if overlap <= 0 {
+			continue
+		}
+		next := promptTokens * (hi - startMs) / totalMs
+		part := next - allocated
+		allocated = next
+		apply := func(b *liveBucket) {
+			b.prefillPrompt += part
+			b.prefillTtftMs += overlap
+		}
+		apply(s.overall.at(slot))
+		apply(m.ring.at(slot))
+	}
+	// The finished event's count and full TTFT sit in the bucket where its
+	// first token arrived, so avg TTFT and prefill count reflect whole events.
+	mark := func(b *liveBucket) {
+		b.prefillCount++
+		b.prefillEventTtft += ttftMs
+	}
+	mark(s.overall.at(endSlot))
+	mark(m.ring.at(endSlot))
 }
 
 func (s *liveState) recordGenSampleLocked(model string, slot int64, tokens int64, genMs int64) {
@@ -285,10 +320,78 @@ func LiveRequestStart(info *relaycommon.RelayInfo) {
 	live.mu.Unlock()
 }
 
-// LiveStreamChunk counts one streamed SSE data frame as one generated token.
-// Exact usage reported by upstream corrects the estimate when the request ends.
-func LiveStreamChunk(info *relaycommon.RelayInfo) {
-	if info == nil {
+// liveStreamOutputProbe mirrors the OpenAI chat/completions stream delta
+// fields that carry generated output (content, reasoning, tool calls, ...).
+type liveStreamOutputProbe struct {
+	Choices []struct {
+		Text  json.RawMessage `json:"text"`
+		Delta struct {
+			Content          json.RawMessage `json:"content"`
+			ReasoningContent json.RawMessage `json:"reasoning_content"`
+			Reasoning        json.RawMessage `json:"reasoning"`
+			ReasoningDetails json.RawMessage `json:"reasoning_details"`
+			Refusal          json.RawMessage `json:"refusal"`
+			ToolCalls        json.RawMessage `json:"tool_calls"`
+			FunctionCall     json.RawMessage `json:"function_call"`
+			Audio            json.RawMessage `json:"audio"`
+			Annotations      json.RawMessage `json:"annotations"`
+			Images           json.RawMessage `json:"images"`
+		} `json:"delta"`
+	} `json:"choices"`
+}
+
+func liveNonEmptyJSONValue(raw json.RawMessage) bool {
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 || bytes.Equal(b, []byte("null")) || bytes.Equal(b, []byte(`""`)) {
+		return false
+	}
+	if len(b) >= 2 && ((b[0] == '[' && b[len(b)-1] == ']') || (b[0] == '{' && b[len(b)-1] == '}')) {
+		return len(bytes.TrimSpace(b[1:len(b)-1])) > 0
+	}
+	return true
+}
+
+// liveChunkCarriesToken reports whether one streamed SSE data payload carries
+// generated output. OpenAI-compatible streams open with an empty role frame
+// (delta: {"role":"assistant","content":""}) before the first token exists and
+// close with a usage-only frame (delta: {}); counting those as tokens made the
+// first-token time 3ms and the preprocessing speed millions of tok/s. Frames of
+// other upstream formats (no "choices" array) keep the previous behaviour.
+func liveChunkCarriesToken(data string) bool {
+	trimmed := strings.TrimSpace(data)
+	if trimmed == "" {
+		return false
+	}
+	if !strings.Contains(trimmed, `"choices"`) {
+		return true
+	}
+	var probe liveStreamOutputProbe
+	if err := json.Unmarshal([]byte(trimmed), &probe); err != nil {
+		return true
+	}
+	for _, choice := range probe.Choices {
+		if liveNonEmptyJSONValue(choice.Text) ||
+			liveNonEmptyJSONValue(choice.Delta.Content) ||
+			liveNonEmptyJSONValue(choice.Delta.ReasoningContent) ||
+			liveNonEmptyJSONValue(choice.Delta.Reasoning) ||
+			liveNonEmptyJSONValue(choice.Delta.ReasoningDetails) ||
+			liveNonEmptyJSONValue(choice.Delta.Refusal) ||
+			liveNonEmptyJSONValue(choice.Delta.ToolCalls) ||
+			liveNonEmptyJSONValue(choice.Delta.FunctionCall) ||
+			liveNonEmptyJSONValue(choice.Delta.Audio) ||
+			liveNonEmptyJSONValue(choice.Delta.Annotations) ||
+			liveNonEmptyJSONValue(choice.Delta.Images) {
+			return true
+		}
+	}
+	return false
+}
+
+// LiveStreamChunk counts one streamed SSE data frame that carries generated
+// output as one generated token and starts TTFT on the first such frame. Exact
+// usage reported by upstream corrects the estimate when the request ends.
+func LiveStreamChunk(info *relaycommon.RelayInfo, data string) {
+	if info == nil || !liveChunkCarriesToken(data) {
 		return
 	}
 	now := time.Now()
@@ -301,7 +404,6 @@ func LiveStreamChunk(info *relaycommon.RelayInfo) {
 	}
 	if req.firstTokenAt.IsZero() {
 		req.firstTokenAt = now
-		req.prefillSlot = slot
 	}
 	req.chunks++
 	live.recordOutputLocked(req.model, slot, 1)
@@ -347,20 +449,21 @@ func LiveRequestFinish(info *relaycommon.RelayInfo, sample Sample, success bool)
 		live.recordCacheSampleLocked(req.model, slot, prompt, cached)
 		effective := prompt - cached
 
-		ttftMs := int64(0)
-		if !req.firstTokenAt.IsZero() {
-			ttftMs = req.firstTokenAt.Sub(req.start).Milliseconds()
-		}
-		withinRing := slot-req.prefillSlot < liveRingSlots*liveBucketMs && req.prefillSlot > 0
-		if ttftMs > 0 && withinRing && effective > 0 {
-			live.recordPrefillLocked(req.model, req.prefillSlot, effective, ttftMs)
+		if effective > 0 && !req.firstTokenAt.IsZero() {
+			ttftMs := req.firstTokenAt.Sub(req.start).Milliseconds()
+			startMs := req.start.UnixMilli()
+			endMs := req.firstTokenAt.UnixMilli()
+			if ttftMs > 0 && endMs-startMs < liveRingSlots*liveBucketMs {
+				live.recordPrefillLocked(req.model, startMs, endMs, effective, ttftMs)
+			}
 		}
 	} else if req.promptTokens > 0 && !req.firstTokenAt.IsZero() {
 		// No upstream usage: keep the prompt estimate as a fallback sample.
 		ttftMs := req.firstTokenAt.Sub(req.start).Milliseconds()
-		withinRing := slot-req.prefillSlot < liveRingSlots*liveBucketMs && req.prefillSlot > 0
-		if ttftMs > 0 && withinRing {
-			live.recordPrefillLocked(req.model, req.prefillSlot, req.promptTokens, ttftMs)
+		startMs := req.start.UnixMilli()
+		endMs := req.firstTokenAt.UnixMilli()
+		if ttftMs > 0 && endMs-startMs < liveRingSlots*liveBucketMs {
+			live.recordPrefillLocked(req.model, startMs, endMs, req.promptTokens, ttftMs)
 		}
 	}
 }
@@ -377,22 +480,24 @@ func LiveRequestCancel(info *relaycommon.RelayInfo) {
 }
 
 type liveTotals struct {
-	active         int
-	activeStreams  int
-	liveOutputSum  float64
-	livePrefillSum float64
-	outTokens      int64
-	genTokens      int64
-	genMs          int64
-	prefillPrompt  int64
-	prefillTtftMs  int64
-	prefillPromptW float64
-	prefillTtftW   float64
-	prefillCount   int64
-	cachePrompt    int64
-	cachedTokens   int64
-	completed      int64
-	failed         int64
+	active              int
+	activeStreams       int
+	liveOutputSum       float64
+	outTokens           int64
+	genTokens           int64
+	genMs               int64
+	prefillPrompt       int64
+	prefillTtftMs       int64
+	prefillCount        int64
+	prefillEventTtft    int64
+	recentPrefillTokens int64
+	recentPrefillTtftMs int64
+	recentPrefillCount  int64
+	recentPrefillTtft   int64
+	cachePrompt         int64
+	cachedTokens        int64
+	completed           int64
+	failed              int64
 }
 
 func (t *liveTotals) addOutputWindow(ring *liveRing, from, to int64) {
@@ -409,22 +514,42 @@ func (t *liveTotals) addOutputWindow(ring *liveRing, from, to int64) {
 	}
 }
 
+// addPrefillWindow sums the buckets of the rolling prefill window. Prefill
+// token/ms slices were split over the intervals prefill actually occupied, so
+// the windowed ratio is the real preprocessing speed (same 1s window as the
+// output curve).
 func (t *liveTotals) addPrefillWindow(ring *liveRing, from, to int64) {
-	for k := 0; k < prefillWindowSlots; k++ {
-		slot := to - int64(k)*liveBucketMs
-		if slot < from {
-			break
-		}
+	for slot := from; slot <= to; slot += liveBucketMs {
 		b := ring.get(slot)
 		if b == nil {
 			continue
 		}
-		w := prefillWeights[k]
 		t.prefillPrompt += b.prefillPrompt
 		t.prefillTtftMs += b.prefillTtftMs
 		t.prefillCount += b.prefillCount
-		t.prefillPromptW += float64(b.prefillPrompt) * w
-		t.prefillTtftW += float64(b.prefillTtftMs) * w
+		t.prefillEventTtft += b.prefillEventTtft
+	}
+}
+
+func (t *liveTotals) addPrefillRecentWindow(ring *liveRing, from, to int64) {
+	for slot := from; slot <= to; slot += liveBucketMs {
+		b := ring.get(slot)
+		if b == nil {
+			continue
+		}
+		t.recentPrefillTokens += b.prefillPrompt
+		t.recentPrefillTtftMs += b.prefillTtftMs
+		t.recentPrefillCount += b.prefillCount
+		t.recentPrefillTtft += b.prefillEventTtft
+	}
+}
+
+func (t *liveTotals) addCacheWindow(ring *liveRing, from, to int64) {
+	for slot := from; slot <= to; slot += liveBucketMs {
+		b := ring.get(slot)
+		if b == nil {
+			continue
+		}
 		t.cachePrompt += b.cachePrompt
 		t.cachedTokens += b.cachedTokens
 	}
@@ -452,31 +577,29 @@ func (t *liveTotals) outputTps() float64 {
 }
 
 func (t *liveTotals) livePrefillTps() float64 {
-	if t.livePrefillSum <= 0 {
-		return 0
-	}
-	return round2(t.livePrefillSum)
+	return t.completedPrefillTps()
 }
 
+// completedPrefillTps mirrors completedOutputTps's idle fallback: the
+// token-weighted rate of prefill events completed in the recent window
+// (unweighted sum(tokens)/sum(ttft), no half-life decay). The preprocessing
+// chart curve itself stays a 1s rolling window, same as the output curve.
 func (t *liveTotals) completedPrefillTps() float64 {
-	if t.prefillPromptW <= 0 || t.prefillTtftW <= 0 {
+	if t.recentPrefillTokens <= 0 || t.recentPrefillTtftMs <= 0 {
 		return 0
 	}
-	return round2(t.prefillPromptW * 1000 / t.prefillTtftW)
+	return round2(float64(t.recentPrefillTokens) * 1000 / float64(t.recentPrefillTtftMs))
 }
 
 func (t *liveTotals) prefillTps() float64 {
-	if t.livePrefillSum > 0 {
-		return round2(t.livePrefillSum)
-	}
 	return t.completedPrefillTps()
 }
 
 func (t *liveTotals) avgTtftMs() float64 {
-	if t.prefillCount <= 0 || t.prefillTtftMs <= 0 {
+	if t.recentPrefillCount <= 0 || t.recentPrefillTtft <= 0 {
 		return 0
 	}
-	return math.Round(float64(t.prefillTtftMs) / float64(t.prefillCount))
+	return math.Round(float64(t.recentPrefillTtft) / float64(t.recentPrefillCount))
 }
 
 func (t *liveTotals) cacheHitRate() float64 {
@@ -504,24 +627,22 @@ func outputSeriesRing(ring *liveRing, endSlot int64) []float64 {
 
 func prefillSeriesRing(ring *liveRing, endSlot int64) []float64 {
 	points := make([]float64, liveSeriesPoints)
+	windowSlots := int64(LivePrefillWindowSeconds * 1000 / liveBucketMs)
 	for i := 0; i < liveSeriesPoints; i++ {
 		pointSlot := endSlot - int64(liveSeriesPoints-1-i)*liveSeriesStepMs
-		// Prefill is event-driven (one burst per request). Plot the decaying
-		// envelope of recent prefill bursts so the curve glides down smoothly
-		// instead of holding a flat plateau and dropping at the window edge.
-		var best float64
-		for k := 0; k < prefillWindowSlots; k++ {
-			b := ring.get(pointSlot - int64(k)*liveBucketMs)
-			if b == nil || b.prefillPrompt <= 0 || b.prefillTtftMs <= 0 {
-				continue
-			}
-			speed := float64(b.prefillPrompt) * 1000 / float64(b.prefillTtftMs)
-			value := speed * prefillWeights[k]
-			if value > best {
-				best = value
+		// Same rolling window as outputSeriesRing: prefill token/ms slices
+		// were spread over the interval prefill occupied, so the ratio is the
+		// real preprocessing speed at that instant (0 outside prefill phases).
+		var prompt, ttft int64
+		for k := int64(0); k < windowSlots; k++ {
+			if b := ring.get(pointSlot - k*liveBucketMs); b != nil {
+				prompt += b.prefillPrompt
+				ttft += b.prefillTtftMs
 			}
 		}
-		points[i] = round2(best)
+		if prompt > 0 && ttft > 0 {
+			points[i] = round2(float64(prompt) * 1000 / float64(ttft))
+		}
 	}
 	return points
 }
@@ -538,6 +659,8 @@ func QueryLive(configuredModels []string) LiveSnapshot {
 	outFrom := endSlot - (outSlots-1)*liveBucketMs
 	prefillSlots := int64(LivePrefillWindowSeconds * 1000 / liveBucketMs)
 	prefillFrom := endSlot - (prefillSlots-1)*liveBucketMs
+	cacheSlots := int64(LiveCacheWindowSeconds * 1000 / liveBucketMs)
+	cacheFrom := endSlot - (cacheSlots-1)*liveBucketMs
 
 	live.mu.Lock()
 	defer live.mu.Unlock()
@@ -564,11 +687,15 @@ func QueryLive(configuredModels []string) LiveSnapshot {
 		t := getTotals(name)
 		t.addOutputWindow(&m.ring, outFrom, endSlot)
 		t.addPrefillWindow(&m.ring, prefillFrom, endSlot)
+		t.addPrefillRecentWindow(&m.ring, outFrom, endSlot)
+		t.addCacheWindow(&m.ring, cacheFrom, endSlot)
 	}
 
 	overall := &liveTotals{}
 	overall.addOutputWindow(&live.overall, outFrom, endSlot)
 	overall.addPrefillWindow(&live.overall, prefillFrom, endSlot)
+	overall.addPrefillRecentWindow(&live.overall, outFrom, endSlot)
+	overall.addCacheWindow(&live.overall, cacheFrom, endSlot)
 
 	for _, req := range live.active {
 		overall.active++
@@ -589,21 +716,6 @@ func QueryLive(configuredModels []string) LiveSnapshot {
 			}
 			continue
 		}
-		// A request still in its prefill phase has not produced its first
-		// token yet; use its prompt estimate over elapsed time as a live
-		// preprocessing estimate.
-		if req.promptTokens > 0 {
-			elapsedMs := now.Sub(req.start).Milliseconds()
-			if elapsedMs > 0 {
-				elapsedSec := float64(elapsedMs) / 1000
-				if elapsedSec < 0.2 {
-					elapsedSec = 0.2
-				}
-				rate := float64(req.promptTokens) / elapsedSec
-				overall.livePrefillSum += rate
-				t.livePrefillSum += rate
-			}
-		}
 	}
 
 	snapshot := LiveSnapshot{
@@ -618,12 +730,12 @@ func QueryLive(configuredModels []string) LiveSnapshot {
 		OutputTps:            overall.outputTps(),
 		PrefillTps:           overall.prefillTps(),
 		AvgTtftMs:            overall.avgTtftMs(),
-		PrefillCount:         overall.prefillCount,
+		PrefillCount:         overall.recentPrefillCount,
 		CacheHitRate:         overall.cacheHitRate(),
 		CacheHitTokens:       overall.cachedTokens,
 		CachePromptTokens:    overall.cachePrompt,
 		OutputTokens:         overall.outTokens,
-		PromptTokens:         overall.prefillPrompt,
+		PromptTokens:         overall.recentPrefillTokens,
 		CompletedRequests:    overall.completed,
 		FailedRequests:       overall.failed,
 		Models:               make([]LiveModelStat, 0),
@@ -674,7 +786,7 @@ func QueryLive(configuredModels []string) LiveSnapshot {
 			CacheHitTokens:      t.cachedTokens,
 			CachePromptTokens:   t.cachePrompt,
 			OutputTokens:        t.outTokens,
-			PromptTokens:        t.prefillPrompt,
+			PromptTokens:        t.recentPrefillTokens,
 			CompletedRequests:   t.completed,
 			FailedRequests:      t.failed,
 			OutputSeries:        series,
