@@ -18,7 +18,18 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
 
-import type { PerformanceMetricsData, PerfSummaryAllData } from './types'
+import type {
+  PerformanceMetricsData,
+  PerfLiveMetricsData,
+  PerfSummaryAllData,
+} from './types'
+
+export async function getDashboardPerfMetricsLive(): Promise<PerfLiveMetricsData> {
+  const res = await api.get<PerfLiveMetricsData>(
+    '/api/data/perf-metrics/live'
+  )
+  return res.data
+}
 
 export async function getDashboardPerfMetricsSummary(
   hours = 24

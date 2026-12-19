@@ -115,6 +115,12 @@ const LazyFlowCharts = lazy(() =>
   }))
 )
 
+const LazyRealtimeMonitor = lazy(() =>
+  import('./components/realtime/realtime-monitor').then((m) => ({
+    default: m.RealtimeMonitor,
+  }))
+)
+
 function LogStatCardsFallback() {
   return (
     <div className='overflow-hidden rounded-lg border'>
@@ -194,6 +200,9 @@ const SECTION_META: Record<DashboardSectionId, { titleKey: string }> = {
   users: {
     titleKey: 'User Analytics',
   },
+  realtime: {
+    titleKey: 'Realtime Monitor',
+  },
 }
 
 export function Dashboard() {
@@ -253,7 +262,9 @@ export function Dashboard() {
   const visibleSections = useMemo(
     () =>
       DASHBOARD_SECTION_IDS.filter(
-        (section) => section !== 'overview' && (section !== 'users' || isAdmin)
+        (section) =>
+          section !== 'overview' &&
+          (isAdmin || (section !== 'users' && section !== 'realtime'))
       ),
     [isAdmin]
   )
@@ -413,6 +424,13 @@ export function Dashboard() {
                   filters={modelFilters}
                   sensitiveVisible={flowSensitiveVisible}
                 />
+              </Suspense>
+            </FadeIn>
+          )}
+          {activeSection === 'realtime' && (
+            <FadeIn>
+              <Suspense fallback={<ModelChartsFallback />}>
+                <LazyRealtimeMonitor />
               </Suspense>
             </FadeIn>
           )}

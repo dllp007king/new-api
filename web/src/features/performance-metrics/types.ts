@@ -75,3 +75,60 @@ export type PerfSummaryAllData = {
     recent_success_series?: Record<string, SuccessRatePoint[]>
   }
 }
+
+export type PerfLiveSeriesPoint = {
+  ts: number
+  output_tps: number
+  prefill_tps: number
+}
+
+export type PerfLiveModelStat = {
+  model_name: string
+  active_requests: number
+  active_streams: number
+  output_tps: number
+  prefill_tps: number
+  live_output_tps: number
+  live_prefill_tps: number
+  completed_output_tps: number
+  completed_prefill_tps: number
+  avg_ttft_ms: number
+  cache_hit_rate: number
+  cache_hit_tokens: number
+  cache_prompt_tokens: number
+  output_tokens: number
+  prompt_tokens: number
+  completed_requests: number
+  failed_requests: number
+  output_series: number[]
+}
+
+export type PerfLiveSnapshot = {
+  timestamp: number
+  output_series_window_seconds: number
+  output_recent_window_seconds: number
+  prefill_window_seconds: number
+  cache_window_seconds: number
+  series_seconds: number
+  active_requests: number
+  active_streams: number
+  output_tps: number
+  prefill_tps: number
+  avg_ttft_ms: number
+  prefill_count: number
+  cache_hit_rate: number
+  cache_hit_tokens: number
+  cache_prompt_tokens: number
+  output_tokens: number
+  prompt_tokens: number
+  completed_requests: number
+  failed_requests: number
+  models: PerfLiveModelStat[]
+  series: PerfLiveSeriesPoint[]
+}
+
+export type PerfLiveMetricsData = {
+  success: boolean
+  message?: string
+  data: PerfLiveSnapshot
+}
