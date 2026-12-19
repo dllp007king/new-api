@@ -2987,7 +2987,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "相关项目",
     "footer.defaultCopyright": "版权所有。",
-    "footer.new\u0061pi.projectAttributionSuffix": "版权所有，由项目贡献者设计与开发。",
+    "footer.new\u0061pi.projectAttributionSuffix": "Frontend design and development by New API contributors.",
     "For a stronger password": "让密码更强",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "高级自定义渠道仅对 /v1/responses 且不做协议转换的路由生效。",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "对于 2025 年 5 月 10 日之后添加的渠道，在部署时无需从模型名称中移除 \".\"",
@@ -7870,6 +7870,7 @@
     "{{cached}} / {{prompt}} cached": "缓存 {{cached}} / {{prompt}}",
     "Output tokens (1m)": "输出 tokens（1 分钟）",
     "Generation speed is the live sum of active stream rates; when idle it falls back to the request-weighted rate of streams completed in the last {{output_recent}} seconds. The output chart shows a {{output_series}}-second rolling aggregate (total plus per-model curves with switches). Preprocessing speed = (prompt tokens − cached tokens) ÷ TTFT over the last {{prefill_window}} seconds (TTFT includes upstream queueing and network). Cache hit rate = cached tokens ÷ prompt tokens settled in the last {{cache_window}} seconds. The model table output token count is the last 1 minute of streamed output. Only streaming requests are measured for speeds.": "生成速度：活跃流为各流实时速率之和；空闲时取最近 {{output_recent}} 秒完成请求的加权速率。输出曲线为 {{output_series}} 秒滑动聚合（总量 + 各模型曲线，可开关）。预处理速度 = （prompt tokens − 缓存命中 tokens）÷ TTFT，最近 {{prefill_window}} 秒窗口内按 8 秒半衰期指数加权；预处理曲线显示最近 prefill 脉冲的 8 秒半衰期衰减包络（TTFT 含上游排队与网络开销）。缓存命中率 = 缓存命中 tokens ÷ prompt tokens（取最近 {{cache_window}} 秒结算请求）。模型速度列为「实时值 (完成后成绩)」，表格输出 token 为最近 1 分钟生成量。仅流式请求计入速度。",
-    "Live · refreshes every 0.25s": "实时 · 每 0.25 秒刷新"
+    "Live · refreshes every 0.25s": "实时 · 每 0.25 秒刷新",
+    "Modified source": "修改版源码（AGPLv3）"
   }
 }

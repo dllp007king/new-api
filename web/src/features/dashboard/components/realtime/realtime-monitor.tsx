@@ -14,6 +14,8 @@ GNU Affero General Public License for more details.
 You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+Modified by dllp007king on 2026-12-19: added fork realtime monitoring UI.
+
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
@@ -556,6 +558,27 @@ export function RealtimeMonitor() {
               cache_window: snapshot?.cache_window_seconds ?? 30,
             }
           )}
+        </div>
+        <div className='text-muted-foreground/60 flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pt-1 text-[11px]'>
+          <span>Frontend design and development by New API contributors.</span>
+          <span aria-hidden>·</span>
+          <a
+            href='https://github.com/QuantumNous/new-api'
+            target='_blank'
+            rel='noopener noreferrer'
+            className='text-primary hover:underline'
+          >
+            New API
+          </a>
+          <span aria-hidden>·</span>
+          <a
+            href='https://github.com/dllp007king/new-api/tree/v1.0.0-rc.53-live.20261219'
+            target='_blank'
+            rel='noopener noreferrer'
+            className='text-primary hover:underline'
+          >
+            {t('Modified source')}
+          </a>
         </div>
       </div>
     </div>

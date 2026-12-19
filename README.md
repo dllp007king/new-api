@@ -80,7 +80,7 @@ Use it to share authorized model access across a team, switch providers without 
 
 ## ⚡ Fork addition: Realtime throughput monitor
 
-> Added in this fork on branch `feat/dashboard-realtime-monitor`, based on upstream `v1.0.0-rc.53`. Everything below this section is the upstream README, unchanged.
+> Added in this fork on branch `feat/dashboard-realtime-monitor`, based on upstream `v1.0.0-rc.53`; modified 2026-12-19 by dllp007king (see [MODIFICATIONS.md](./MODIFICATIONS.md)). Everything below this section is the upstream README, unchanged.
 
 The admin **Dashboard → Realtime monitor** tab shows live serving speed for the whole gateway and every enabled model:
 

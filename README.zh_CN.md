@@ -80,7 +80,7 @@ New API 是面向应用、Agent 和团队的自托管 AI 网关。将不同厂�
 
 ## ⚡ 本 Fork 新增：实时速度监控
 
-> 本功能加在 fork 分支 `feat/dashboard-realtime-monitor`（基于上游 `v1.0.0-rc.53`）；以下内容为上游 README 原文，未作改动。
+> 本功能加在 fork 分支 `feat/dashboard-realtime-monitor`（基于上游 `v1.0.0-rc.53`，由 dllp007king 于 2026-12-19 修改，见 [MODIFICATIONS.md](./MODIFICATIONS.md)）；以下内容为上游 README 原文，未作改动。
 
 管理后台新增 **Dashboard → 实时监控** 页签，展示整个网关以及每个已启用模型的实时服务速度：
 

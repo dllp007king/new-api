@@ -1,3 +1,6 @@
+// Modified by dllp007king on 2026-12-19: added fork realtime throughput collector.
+// Part of the new-api fork; upstream new-api is Copyright (C) QuantumNous and
+// contributors and licensed under GNU AGPL v3.0 (see LICENSE and NOTICE).
 package perfmetrics
 
 import (
