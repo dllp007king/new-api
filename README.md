@@ -86,7 +86,7 @@ The admin **Dashboard → Realtime monitor** tab shows live serving speed for th
 
 - **Live cards**: active requests/streams, live output speed, live preprocessing speed, average TTFT, cache hit rate, recent completed requests.
 - **Independent charts**:
-  - Output: total and per-model tokens/s; 250 ms series points, 1-second rolling aggregate, 250 ms page refresh.
+  - Output: total and per-model tokens/s; 250 ms series points, 1-second rolling aggregate, 500 ms page refresh.
   - Preprocessing: `(prompt_tokens − cached_tokens) ÷ TTFT` over the prefill's actual `[request start, first content token]` interval, plotted on the same 1-second rolling window as output (250 ms step), so preprocessing plateaus alternate with output peaks; TTFT ignores empty role-only/usage-only SSE frames. The headline value is the unweighted token-weighted rate of prefills completed in the last 60 s (same recent fallback window as output); only streaming requests are measured.
 - **All enabled models**: each model gets a unique color and an on/off switch for its curve (saved in browser local storage).
 - **Model table**: live/completed output speed and preprocessing speed (output cells show `live tok/s (completed tok/s)`; preprocessing cells show the unweighted 60 s recent rate), active streams, average TTFT, cache hit rate, and output tokens in the last minute. Missing values show `0` / `0ms` / `0.0%` instead of dashes.

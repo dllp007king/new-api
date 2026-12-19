@@ -53,7 +53,7 @@ import type { PerfLiveModelStat } from '@/features/performance-metrics/types'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-const LIVE_REFRESH_MS = 250
+const LIVE_REFRESH_MS = 500
 const TOGGLES_STORAGE_KEY = 'dashboard_realtime_series_toggles_v1'
 const TOTAL_SERIES_KEY = '__total__'
 
@@ -308,7 +308,7 @@ export function RealtimeMonitor() {
               <span className='bg-success absolute inline-flex size-full animate-ping rounded-full opacity-60' />
               <span className='bg-success relative inline-flex size-2 rounded-full' />
             </span>
-            {t('Live · refreshes every 0.25s')}
+            {t('Live · refreshes every 0.5s')}
           </span>
         </div>
         <div className='px-2 pt-2 sm:px-4'>
@@ -540,7 +540,7 @@ export function RealtimeMonitor() {
               <span className='bg-success absolute inline-flex size-full animate-ping rounded-full opacity-60' />
               <span className='bg-success relative inline-flex size-2 rounded-full' />
             </span>
-            {t('Live · refreshes every 0.25s')}
+            {t('Live · refreshes every 0.5s')}
           </span>
         </div>
         <ModelLiveTable
