@@ -45,6 +45,7 @@
 
 <p align="center">
   <a href="#screenshots">Screenshots</a> •
+  <a href="#realtime-monitoring">Realtime monitor</a> •
   <a href="#capabilities">Capabilities</a> •
   <a href="#quick-start">Quick start</a> •
   <a href="#deployment">Deployment</a> •
@@ -72,6 +73,27 @@ Use it to share authorized model access across a team, switch providers without 
 
 > [!WARNING]
 > When operating this project as a public generative AI service or API resale service, users should first complete all required filing, licensing, content safety, real-name verification, log retention, tax, payment, and upstream authorization obligations.
+
+---
+
+<a id="realtime-monitoring"></a>
+
+## ⚡ Fork addition: Realtime throughput monitor
+
+> Added in this fork on branch `feat/dashboard-realtime-monitor`, based on upstream `v1.0.0-rc.53`. Everything below this section is the upstream README, unchanged.
+
+The admin **Dashboard → Realtime monitor** tab shows live serving speed for the whole gateway and every enabled model:
+
+- **Live cards**: active requests/streams, live output speed, live preprocessing speed, average TTFT, cache hit rate, recent completed requests.
+- **Independent charts**:
+  - Output: total and per-model tokens/s; 250 ms series points, 1-second rolling aggregate, 250 ms page refresh.
+  - Preprocessing: `(prompt_tokens − cached_tokens) ÷ TTFT`, 30-second window, 8-second half-life decay envelope. Only streaming requests are measured.
+- **All enabled models**: each model gets a unique color and an on/off switch for its curve (saved in browser local storage).
+- **Model table**: live and completed output/preprocessing speeds (`live tok/s (completed tok/s)`), active streams, average TTFT, cache hit rate, and output tokens in the last minute. Missing values show `0` / `0ms` / `0.0%` instead of dashes.
+- **Lightweight**: metrics are kept in an in-memory ring buffer only — no new database tables and no per-chunk log writes.
+- **Endpoint**: `GET /api/data/perf-metrics/live` (admin session or access token with `log:read`), with its own rate-limit bucket so 4 Hz polling never trips the global API limit.
+
+See [docs/realtime-monitoring.md](docs/realtime-monitoring.md) for metric definitions, API contract, implementation notes and build/verify steps.
 
 ---
 

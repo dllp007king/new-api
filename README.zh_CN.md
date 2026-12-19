@@ -45,6 +45,7 @@
 
 <p align="center">
   <a href="#screenshots">项目截图</a> •
+  <a href="#realtime-monitoring">实时监控</a> •
   <a href="#capabilities">核心能力</a> •
   <a href="#quick-start">快速开始</a> •
   <a href="#deployment">部署运维</a> •
@@ -72,6 +73,27 @@ New API 是面向应用、Agent 和团队的自托管 AI 网关。将不同厂�
 
 > [!WARNING]
 > 将本项目作为面向公众的生成式 AI 服务或 API 转售服务运营时，使用者应先完成备案、内容安全、实名、日志留存、税务、支付和上游授权等合规义务。
+
+---
+
+<a id="realtime-monitoring"></a>
+
+## ⚡ 本 Fork 新增：实时速度监控
+
+> 本功能加在 fork 分支 `feat/dashboard-realtime-monitor`（基于上游 `v1.0.0-rc.53`）；以下内容为上游 README 原文，未作改动。
+
+管理后台新增 **Dashboard → 实时监控** 页签，展示整个网关以及每个已启用模型的实时服务速度：
+
+- **实时卡片**：活跃请求/流、实时输出速度、实时预处理速度、平均 TTFT、缓存命中率、最近完成请求。
+- **两条独立曲线**：
+  - 输出：总量 + 各模型 tokens/s，序列点 250ms、1 秒滑动聚合、页面 250ms 刷新。
+  - 预处理：`(prompt_tokens − cached_tokens) ÷ TTFT`，30 秒窗口、8 秒半衰期衰减包络；仅统计流式请求。
+- **全部已启用模型**：每个模型固定唯一颜色，可单独开关对应曲线（开关保存在浏览器 localStorage）。
+- **模型实时速度表**：实时/完成后输出与预处理速度（`实时 tok/s (完成后 tok/s)`）、活跃流、平均 TTFT、缓存命中率、最近 1 分钟输出 tokens；无数据时显示 `0` / `0ms` / `0.0%`，不显示 `—`。
+- **轻量采集**：数据只进内存环形缓冲，不新增数据库表，不按 chunk 写日志。
+- **接口**：`GET /api/data/perf-metrics/live`（管理员会话或 `log:read` 权限的访问令牌），独立限流桶，4Hz 轮询不会打满全局 API 限额。
+
+详细口径、接口字段、实现说明和构建/验证命令见 [docs/realtime-monitoring.md](docs/realtime-monitoring.md)。
 
 ---
 
