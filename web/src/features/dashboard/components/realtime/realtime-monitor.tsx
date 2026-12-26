@@ -603,7 +603,7 @@ export function RealtimeMonitor() {
           </a>
           <span aria-hidden>·</span>
           <a
-            href='https://github.com/dllp007king/new-api/tree/v1.0.0-rc.53-live.20261219-fix1'
+            href='https://github.com/dllp007king/new-api/tree/v1.0.0-rc.53-live.20261226-fix4'
             target='_blank'
             rel='noopener noreferrer'
             className='text-primary hover:underline'
