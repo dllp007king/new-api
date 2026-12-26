@@ -86,6 +86,11 @@ export type PerfLiveModelStat = {
   model_name: string
   active_requests: number
   active_streams: number
+  // output_tps / prefill_tps: live rate, falling back to the completed
+  // aggregate when idle. completed_*_tps are the 60s completed aggregates
+  // used as the model-table main values; live_*_tps are instantaneous.
+  // completed_requests / failed_requests are 60s-window counts;
+  // cache_hit_rate is over the last 30s; output_tokens is the last 1 minute.
   output_tps: number
   prefill_tps: number
   live_output_tps: number

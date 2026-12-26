@@ -57,23 +57,41 @@ const LIVE_REFRESH_MS = 500
 const TOGGLES_STORAGE_KEY = 'dashboard_realtime_series_toggles_v1'
 const TOTAL_SERIES_KEY = '__total__'
 
-function formatSpeed(tps: number): string {
-  if (!Number.isFinite(tps) || tps <= 0) return '0'
+// No-sample convention: callers pass null when a metric has no sample in its
+// window (e.g. no active and no completed requests). Formatters render null /
+// non-finite as '—' so "no data" is never mistaken for a real 0; a genuine
+// measured 0 still renders as 0 / 0ms / 0.
+function formatSpeed(tps: number | null | undefined): string {
+  if (tps == null || !Number.isFinite(tps)) return '—'
+  if (tps <= 0) return '0'
   if (tps >= 1000) return `${(tps / 1000).toFixed(1)}k`
   return tps.toFixed(tps < 10 ? 2 : 1)
 }
 
-function formatTtft(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '0ms'
+function formatTtft(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms)) return '—'
+  if (ms <= 0) return '0ms'
   if (ms >= 1000) return `${(ms / 1000).toFixed(2)}s`
   return `${Math.round(ms)}ms`
 }
 
-function formatTokens(tokens: number): string {
-  if (!Number.isFinite(tokens)) return '0'
+function formatTokens(tokens: number | null | undefined): string {
+  if (tokens == null || !Number.isFinite(tokens)) return '—'
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`
   if (tokens >= 10_000) return `${(tokens / 1000).toFixed(1)}k`
   return `${Math.round(tokens)}`
+}
+
+function formatCacheHitRate(rate: number | null | undefined): string {
+  if (rate == null || !Number.isFinite(rate)) return '—'
+  return `${rate.toFixed(1)}%`
+}
+
+// A per-model metric has no sample when nothing is active and nothing has
+// completed in the window; completed_requests / active_requests are the
+// backend's 60s-window / instantaneous counters for that judgement.
+function modelHasSample(model: PerfLiveModelStat): boolean {
+  return model.active_requests > 0 || model.completed_requests > 0
 }
 
 function formatClock(ms: number): string {
@@ -221,6 +239,15 @@ export function RealtimeMonitor() {
     [snapshot?.series]
   )
 
+  // No-sample gates for the top cards (null -> '—' via the formatters):
+  // generation uses active/completed, prefill/TTFT use the 60s prefill sample
+  // count, cache uses the 30s denominator. A real measured 0 still shows 0.
+  const hasSnapshotSample =
+    !!snapshot &&
+    (snapshot.active_requests > 0 || snapshot.completed_requests > 0)
+  const hasPrefillSample = !!snapshot && snapshot.prefill_count > 0
+  const hasCacheSample = !!snapshot && snapshot.cache_prompt_tokens > 0
+
   if (query.isError) {
     return (
       <div className='text-muted-foreground rounded-lg border px-4 py-6 text-center text-xs'>
@@ -236,7 +263,7 @@ export function RealtimeMonitor() {
           icon={<Gauge />}
           tone='info'
           label={t('Generation speed')}
-          value={formatSpeed(snapshot?.output_tps ?? 0)}
+          value={formatSpeed(hasSnapshotSample ? snapshot?.output_tps : null)}
           unit='tok/s'
           sub={t('Last {{window}}s · {{done}} done · {{failed}} failed', {
             window: snapshot?.output_recent_window_seconds ?? 60,
@@ -249,7 +276,7 @@ export function RealtimeMonitor() {
           icon={<Cpu />}
           tone='chart-2'
           label={t('Preprocessing speed')}
-          value={formatSpeed(snapshot?.prefill_tps ?? 0)}
+          value={formatSpeed(hasPrefillSample ? snapshot?.prefill_tps : null)}
           unit='tok/s'
           sub={t('Last {{window}}s · {{tokens}} prompt tokens', {
             window: snapshot?.output_recent_window_seconds ?? 60,
@@ -261,8 +288,9 @@ export function RealtimeMonitor() {
           icon={<Timer />}
           tone='warning'
           label={t('Average TTFT')}
-          value={formatTtft(snapshot?.avg_ttft_ms ?? 0)}
-          sub={t('{{count}} prefills measured', {
+          value={formatTtft(hasPrefillSample ? snapshot?.avg_ttft_ms : null)}
+          sub={t('Last {{window}}s · {{count}} prefills measured', {
+            window: snapshot?.output_recent_window_seconds ?? 60,
             count: snapshot?.prefill_count ?? 0,
           })}
           loading={query.isLoading}
@@ -271,7 +299,9 @@ export function RealtimeMonitor() {
           icon={<Database />}
           tone='chart-3'
           label={t('Cache hit rate')}
-          value={`${(snapshot?.cache_hit_rate ?? 0).toFixed(1)}%`}
+          value={formatCacheHitRate(
+            hasCacheSample ? snapshot?.cache_hit_rate : null
+          )}
           sub={t('Last {{window}}s · {{cached}} / {{prompt}} cached', {
             window: snapshot?.cache_window_seconds ?? 30,
             cached: formatTokens(snapshot?.cache_hit_tokens ?? 0),
@@ -455,7 +485,8 @@ export function RealtimeMonitor() {
               {t('Preprocessing (tok/s)')}
             </span>
             <span className='font-mono text-[11px] tabular-nums'>
-              {formatSpeed(snapshot?.prefill_tps ?? 0)} tok/s
+              {formatSpeed(hasPrefillSample ? snapshot?.prefill_tps : null)}{' '}
+              tok/s
             </span>
           </div>
         </div>
@@ -550,7 +581,7 @@ export function RealtimeMonitor() {
         />
         <div className='text-muted-foreground border-t px-4 py-2 text-[11px] sm:px-5'>
           {t(
-            'Generation speed is the live sum of active stream rates; when idle it falls back to the request-weighted rate of streams completed in the last {{output_recent}} seconds. The output chart shows a {{output_series}}-second rolling aggregate (total plus per-model curves with switches); the preprocessing chart uses the same {{prefill_window}}-second rolling window over the interval each prefill occupied (request start to first content token, skipping role-only and usage-only frames). Preprocessing speed = (prompt tokens − cached tokens) ÷ TTFT; cache hit rate = cached tokens ÷ prompt tokens settled in the last {{cache_window}} seconds. The model table output token count is the last 1 minute of streamed output. Only streaming requests are measured for speeds.',
+            'Generation speed is the live sum of active stream rates; when idle it falls back to the request-weighted rate of streams completed in the last {{output_recent}} seconds. In the model table, the main generation and preprocessing values are the 60s completed aggregates (the live rate is only a secondary annotation when a stream is running) and their progress bars use that same value. The output chart shows a {{output_series}}-second rolling aggregate (total plus per-model curves with switches); the preprocessing chart uses the same {{prefill_window}}-second rolling window over the interval each prefill occupied (request start to first content token, skipping role-only and usage-only frames), while the preprocessing table value is the 60s aggregate above. Preprocessing speed = (prompt tokens − cached tokens) ÷ TTFT; cache hit rate = cached tokens ÷ prompt tokens settled in the last {{cache_window}} seconds. The model table output token count is the last 1 minute of streamed output. Only streaming requests are measured for speeds.',
             {
               output_recent: snapshot?.output_recent_window_seconds ?? 60,
               output_series: snapshot?.output_series_window_seconds ?? 1,
@@ -629,15 +660,26 @@ function ModelLiveTable(props: {
   loading: boolean
 }) {
   const { t } = useTranslation()
+  // Stable alphabetical order: the backend re-sorts by activity every poll,
+  // which would shuffle rows under the user. Colouring already follows the
+  // alphabetical sortedModelNames, so sorting here keeps rows and colours
+  // consistent across refreshes.
+  const sortedModels = [...props.models].sort((a, b) =>
+    a.model_name.localeCompare(b.model_name)
+  )
+  // Bar maxima use the same primary (completed, 60s) source as the main
+  // value, never the live rate.
   const maxOutput = Math.max(
     0,
-    ...props.models.map((m) =>
-      Math.max(m.live_output_tps, m.completed_output_tps)
+    ...sortedModels.map((m) =>
+      Number.isFinite(m.completed_output_tps) ? m.completed_output_tps : 0
     )
   )
   const maxPrefill = Math.max(
     0,
-    ...props.models.map((m) => Math.max(m.prefill_tps, m.completed_prefill_tps))
+    ...sortedModels.map((m) =>
+      Number.isFinite(m.completed_prefill_tps) ? m.completed_prefill_tps : 0
+    )
   )
 
   if (props.loading && props.models.length === 0) {
@@ -662,27 +704,32 @@ function ModelLiveTable(props: {
               {t('Active requests')}
             </th>
             <th className='px-3 py-2 text-right font-medium'>
-              {t('Generation speed')}
+              {t('Generation speed')}{' '}
+              <span className='font-normal opacity-70'>(60s)</span>
             </th>
             <th className='px-3 py-2 text-right font-medium'>
-              {t('Preprocessing speed')}
+              {t('Preprocessing speed')}{' '}
+              <span className='font-normal opacity-70'>(60s aggregate)</span>
             </th>
             <th className='px-3 py-2 text-right font-medium'>
-              {t('Avg TTFT')}
+              {t('Avg TTFT')}{' '}
+              <span className='font-normal opacity-70'>(60s)</span>
             </th>
             <th className='px-3 py-2 text-right font-medium'>
-              {t('Cache hit rate')}
+              {t('Cache hit rate')}{' '}
+              <span className='font-normal opacity-70'>(30s)</span>
             </th>
             <th className='px-3 py-2 text-right font-medium'>
               {t('Output tokens (1m)')}
             </th>
             <th className='px-4 py-2 text-right font-medium sm:px-5'>
-              {t('Completed / Failed')}
+              {t('Completed / Failed')}{' '}
+              <span className='font-normal opacity-70'>(60s)</span>
             </th>
           </tr>
         </thead>
         <tbody>
-          {props.models.length === 0 ? (
+          {sortedModels.length === 0 ? (
             <tr>
               <td
                 colSpan={8}
@@ -692,7 +739,9 @@ function ModelLiveTable(props: {
               </td>
             </tr>
           ) : (
-            props.models.map((model) => (
+            sortedModels.map((model) => {
+              const hasSample = modelHasSample(model)
+              return (
               <tr key={model.model_name} className='border-b last:border-b-0'>
                 <td className='px-4 py-2.5 sm:px-5'>
                   <div className='flex items-center gap-2'>
@@ -724,23 +773,25 @@ function ModelLiveTable(props: {
                 </td>
                 <td className='px-3 py-2.5 text-right'>
                   <SpeedCell
-                    live={model.live_output_tps}
-                    completed={model.completed_output_tps}
+                    primary={
+                      hasSample ? model.completed_output_tps : null
+                    }
+                    secondary={model.live_output_tps}
                     max={maxOutput}
                     barClassName='bg-chart-1/70'
                   />
                 </td>
                 <td className='px-3 py-2.5 text-right'>
                   <SpeedCell
-                    live={model.prefill_tps}
-                    completed={model.completed_prefill_tps}
+                    primary={
+                      hasSample ? model.completed_prefill_tps : null
+                    }
                     max={maxPrefill}
                     barClassName='bg-chart-2/70'
-                    showSecondary={false}
                   />
                 </td>
                 <td className='px-3 py-2.5 text-right font-mono tabular-nums'>
-                  {formatTtft(model.avg_ttft_ms)}
+                  {formatTtft(hasSample ? model.avg_ttft_ms : null)}
                 </td>
                 <td className='px-3 py-2.5 text-right font-mono tabular-nums'>
                   <span
@@ -749,11 +800,15 @@ function ModelLiveTable(props: {
                       prompt: formatTokens(model.cache_prompt_tokens),
                     })}
                   >
-                    {model.cache_hit_rate.toFixed(1)}%
+                    {formatCacheHitRate(
+                      model.cache_prompt_tokens > 0
+                        ? model.cache_hit_rate
+                        : null
+                    )}
                   </span>
                 </td>
                 <td className='px-3 py-2.5 text-right font-mono tabular-nums'>
-                  {formatTokens(model.output_tokens)}
+                  {formatTokens(hasSample ? model.output_tokens : null)}
                 </td>
                 <td className='px-4 py-2.5 text-right font-mono tabular-nums sm:px-5'>
                   {model.completed_requests}
@@ -769,7 +824,8 @@ function ModelLiveTable(props: {
                   </span>
                 </td>
               </tr>
-            ))
+              )
+            })
           )}
         </tbody>
       </table>
@@ -777,24 +833,33 @@ function ModelLiveTable(props: {
   )
 }
 
+// Primary is always the completed (60s) aggregate — the same family as the
+// top-card output_tps fallback — so the main value and the progress bar share
+// one source. The live rate is secondary only, and only when it is running.
 function SpeedCell(props: {
-  live: number
-  completed: number
+  primary: number | null | undefined
+  secondary?: number
   max: number
   barClassName: string
-  showSecondary?: boolean
 }) {
-  const barValue = props.live > 0 ? props.live : props.completed
+  const barValue =
+    props.primary != null && Number.isFinite(props.primary)
+      ? props.primary
+      : 0
+  const showSecondary =
+    props.secondary != null &&
+    Number.isFinite(props.secondary) &&
+    props.secondary > 0
   return (
     <div className='flex flex-col items-end gap-1'>
       <div className='font-mono tabular-nums'>
-        {formatSpeed(props.live)}
+        {formatSpeed(props.primary)}
         <span className='text-muted-foreground ml-1 text-[10px] font-normal'>
           tok/s
         </span>
-        {props.showSecondary !== false && (
+        {showSecondary && (
           <span className='text-muted-foreground ml-1 text-[10px] font-normal'>
-            ({formatSpeed(props.completed)} tok/s)
+            (live {formatSpeed(props.secondary)} tok/s)
           </span>
         )}
       </div>
